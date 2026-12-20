@@ -1,53 +1,43 @@
-import streamlit as st
-import pandas as pd
-import numpy as np
 import matplotlib.pyplot as plt
-import pickle
-from statsmodels.tsa.holtwinters import ExponentialSmoothing
-from statsmodels.tsa.statespace.sarimax import SARIMAX
+import pandas as pd
+import streamlit as st
 
-st.title("Demand Forecasting Dashboard")
+from inventory import HOLDOUT_DAYS, MODELS, backtest, inventory_policy, load_demand
 
-uploaded_file = st.file_uploader("Upload your CSV file", type="csv")
-if uploaded_file:
-    df = pd.read_csv(uploaded_file)
-    df['Date'] = pd.to_datetime(df['Date'])
-    ts = df.set_index('Date')['Demand']
+st.title("Demand Forecasting and Inventory Dashboard")
 
-    future_steps = st.slider("Select forecast horizon (days)", 1, 30, 10)
+uploaded = st.file_uploader("Upload a CSV with Date and Demand columns (optional)", type="csv")
+ts = load_demand(uploaded or "demand_inventory.csv")
 
-    hw_model = ExponentialSmoothing(ts, trend="add", seasonal="add", seasonal_periods=7)
-    hw_fit = hw_model.fit()
-    forecast_hw = hw_fit.forecast(future_steps)
+st.sidebar.header("Assumptions")
+lead_time = st.sidebar.number_input("Lead time (days)", 1, 60, 7)
+service_level = st.sidebar.slider("Service level", 0.80, 0.99, 0.95)
+order_cost = st.sidebar.number_input("Cost per order (EUR)", 1.0, value=50.0)
+holding_cost = st.sidebar.number_input("Holding cost (EUR per unit per year)", 0.1, value=2.0)
+horizon = st.sidebar.slider("Forecast horizon (days)", 7, 30, 14)
 
-    sarima_model = SARIMAX(ts, order=(2,1,2), seasonal_order=(1,1,1,7))
-    sarima_fit = sarima_model.fit(disp=False)
-    forecast_sarima = sarima_fit.predict(len(ts), len(ts)+future_steps-1)
+test, predictions, scores = backtest(ts)
+best = scores.loc[list(MODELS), "MAE"].idxmin()
 
-    future_dates = pd.date_range(start=ts.index[-1]+pd.DateOffset(days=1), periods=future_steps, freq='D')
-    forecast_hw = pd.Series(forecast_hw.values, index=future_dates)
-    forecast_sarima = pd.Series(forecast_sarima.values, index=future_dates)
+st.subheader(f"Backtest: last {HOLDOUT_DAYS} days")
+st.dataframe(scores.round(2))
+if scores["MAE"].idxmin() not in MODELS:
+    st.warning("Neither model beats the simple mean baseline on this data.")
 
-    st.subheader("Forecast Plot")
-    fig, ax = plt.subplots(figsize=(12,6))
-    ax.plot(ts, label='Actual Demand', marker='o')
-    ax.plot(forecast_hw, label='Holt-Winters Forecast', marker='x')
-    ax.plot(forecast_sarima, label='SARIMA Forecast', marker='^')
-    ax.set_xlabel("Date")
-    ax.set_ylabel("Demand")
-    ax.set_title("Demand Forecast Comparison")
-    ax.legend()
-    ax.grid(True)
-    st.pyplot(fig)
+st.subheader("Forecast")
+forecast = pd.DataFrame({name: f(ts, horizon) for name, f in MODELS.items()})
+fig, ax = plt.subplots(figsize=(12, 5))
+ax.plot(ts, label="Actual demand")
+for name in forecast:
+    ax.plot(forecast[name], marker="o", label=name)
+ax.set_ylabel("Units per day")
+ax.legend()
+st.pyplot(fig)
 
-    st.subheader("Forecasted Demand")
-    forecast_df = pd.DataFrame({
-        "Date": future_dates,
-        "Holt-Winters": forecast_hw.values,
-        "SARIMA": forecast_sarima.values
-    })
-    st.dataframe(forecast_df)
-
-
-    with open("sarima_model.pkl", "wb") as f:
-        pickle.dump(sarima_fit, f)
+st.subheader(f"Inventory policy (based on {best})")
+policy = inventory_policy(
+    forecast[best].mean(), scores.loc[best, "RMSE"],
+    lead_time, service_level, order_cost, holding_cost,
+)
+for column, (name, value) in zip(st.columns(4), policy.items()):
+    column.metric(name, f"{value:,.1f}" if "Days" in name else f"{value:,.0f}")
