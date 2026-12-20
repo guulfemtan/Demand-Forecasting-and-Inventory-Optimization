@@ -35,6 +35,13 @@ Holt-Winters beats SARIMA, but **neither model beats the mean baseline**. 62 day
 - Stock fell below this reorder point on 9 July and ran out on 17 July. An order placed at that point would have had 8 days to arrive, against the assumed 7-day lead time. This is a look back, because the policy was calculated with the full data.
 - 1,958 units were demanded on days with zero stock.
 
+## Source and My Additions
+**From the tutorial:** the project idea and dataset come from Aman Kharwal's "Demand Forecasting and Inventory Optimization using Python" on [thecleverprogrammer.com](https://thecleverprogrammer.com/).
+
+**Added on top:**
+- a 14-day backtest that compares the forecasts with a mean baseline
+- a safety stock based on the forecast error measured in the backtest
+
 ## How to Run
 ```bash
 pip install -r requirements.txt
